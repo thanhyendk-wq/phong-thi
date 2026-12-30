@@ -948,7 +948,6 @@ async function submitExam(isAutoCollected, reason) {
   }
 
   const payload = buildSubmissionPayload(isAutoCollected, reason);
-  localStorage.removeItem(DRAFT_KEY);
 
   let finalPayload = payload;
   let sentOk = false;
@@ -961,6 +960,8 @@ async function submitExam(isAutoCollected, reason) {
       });
       if (res.ok) {
         sentOk = true;
+        localStorage.removeItem(DRAFT_KEY);
+        localStorage.removeItem("olm_pending_failed_sub");
         // Auto AI grade essays on submit if enabled and exam has essay questions
         if (payload.essayMax > 0) {
           try {
@@ -981,14 +982,12 @@ async function submitExam(isAutoCollected, reason) {
       if (attempt < 3) await new Promise(r => setTimeout(r, 1000));
     }
   }
-  if (!sentOk && navigator.sendBeacon) {
-    try {
-      const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
-      navigator.sendBeacon("/api/submissions", blob);
-    } catch (e) {}
+  if (!sentOk) {
+    try { localStorage.setItem("olm_pending_failed_sub", JSON.stringify(payload)); } catch (e) {}
+    window.__pendingFailedSub = payload;
   }
 
-  renderResultView(finalPayload);
+  renderResultView(finalPayload, sentOk);
   showView("result");
 }
 
@@ -999,13 +998,75 @@ function viewReleasedSubmission(subId) {
   showView("result");
 }
 
-function renderResultView(sub) {
+async function retrySubmitPending() {
+  let sub = window.__pendingFailedSub;
+  if (!sub) {
+    try { sub = JSON.parse(localStorage.getItem("olm_pending_failed_sub") || "null"); } catch (e) {}
+  }
+  if (!sub) return;
+  try {
+    const res = await fetch("/api/submissions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sub)
+    });
+    if (!res.ok) throw new Error("Server chưa nhận được");
+    localStorage.removeItem(DRAFT_KEY);
+    localStorage.removeItem("olm_pending_failed_sub");
+    window.__pendingFailedSub = null;
+    alert("✅ Đã gửi bài lên máy chủ thành công!");
+    renderResultView(sub, true);
+  } catch (e) {
+    alert("⚠️ Mạng vẫn chưa ổn định. Hãy kiểm tra lại 4G/Wi-Fi rồi bấm Thử gửi lại!");
+  }
+}
+
+function downloadSubmissionBackup() {
+  let sub = window.__pendingFailedSub;
+  if (!sub) {
+    try { sub = JSON.parse(localStorage.getItem("olm_pending_failed_sub") || "null"); } catch (e) {}
+  }
+  if (!sub) return;
+  const lines = [
+    `Họ tên: ${sub.studentName} - Lớp: ${sub.studentClass}`,
+    `Đề thi: ${sub.examTitle}`,
+    `Thời gian: ${formatDateTime(sub.submittedAt)}`,
+    "----------------------------------------"
+  ];
+  Object.entries(sub.answers || {}).forEach(([k, v]) => {
+    lines.push(`${k}: ${v}`);
+  });
+  const blob = new Blob([lines.join("\n\n")], { type: "text/plain;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `BaiLam_${sub.studentName}_${sub.studentClass}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function renderResultView(sub, sentOk = true) {
   const card = document.getElementById("resultCard");
   const isCheated = sub.autoCollected && sub.submitReason.includes("Thu bài tự động");
   const exam = exams.find(e => e.id === sub.examId) || session?.exam;
   const allowViewScore = Boolean(sub.releasedToStudent) || exam?.allowViewScore !== false;
   const allowReviewPaper = Boolean(sub.releasedToStudent) || Boolean(exam?.allowReviewPaper);
   const letters = ["A", "B", "C", "D", "E", "F"];
+
+  if (!sentOk) {
+    card.innerHTML = `
+      <div class="result-banner cheated">
+        <h2>⚠️ LỖI MẠNG KHI NỘP BÀI</h2>
+        <p>Máy chủ chưa nhận được bài làm của em. <strong>Bài làm vẫn đang được giữ an toàn trên máy em!</strong></p>
+      </div>
+      <p><strong>Học sinh:</strong> ${escapeHtml(sub.studentName)} — <strong>Lớp:</strong> ${escapeHtml(sub.studentClass)}</p>
+      <div style="display:flex; gap:0.8rem; flex-wrap:wrap; margin-top:1.2rem;">
+        <button class="btn btn-primary" onclick="retrySubmitPending()">🔄 Thử gửi lại bài ngay</button>
+        <button class="btn btn-outline" onclick="downloadSubmissionBackup()">💾 Tải bản sao bài làm (.txt)</button>
+      </div>
+    `;
+    return;
+  }
 
   const fmt = (n) => Math.round(Number(n || 0) * 100) / 100;
   const hasPendingEssay = sub.essayMax > 0 && sub.essayScore === null;
