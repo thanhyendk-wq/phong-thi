@@ -220,9 +220,9 @@ function parseExamLines(lines) {
   });
 }
 
-// -------------------- AI GRADING --------------------
+// -------------------- AI GRADING (ESSAY + SPEAKING AUDIO) --------------------
 async function invokeAiGrading(exam, sub, apiKey) {
-  const essayQuestions = (exam.questions || []).filter(q => q.type === "essay");
+  const essayQuestions = (exam.questions || []).filter(q => q.type === "essay" || q.type === "speaking");
   if (essayQuestions.length === 0) return sub;
 
   const grades = {};
@@ -231,20 +231,33 @@ async function invokeAiGrading(exam, sub, apiKey) {
 
   if (apiKey) {
     try {
-      const items = essayQuestions.map(q => ({
-        id: q.id,
-        group: q.group || "",
-        question: q.text || "",
-        rubric: q.rubric || "",
-        maxPoints: Number(q.points || 0),
-        studentAnswer: String(sub.answers?.[q.id] || "")
-      }));
+      const parts = [];
+      const items = essayQuestions.map((q, idx) => {
+        const audioDataUrl = q.type === "speaking" ? (sub.audioAnswers?.[q.id] || "") : "";
+        if (audioDataUrl && audioDataUrl.includes("base64,")) {
+          const [meta, b64] = audioDataUrl.split("base64,");
+          const mimeMatch = meta.match(/data:([^;]+)/);
+          const mimeType = mimeMatch ? mimeMatch[1] : "audio/webm";
+          parts.push({ text: `File ghi âm cho câu hỏi Nói có id="${q.id}":` });
+          parts.push({ inlineData: { mimeType, data: b64 } });
+        }
+        return {
+          id: q.id,
+          type: q.type,
+          group: q.group || "",
+          question: q.text || "",
+          rubric: q.rubric || "",
+          maxPoints: Number(q.points || 0),
+          studentAnswer: q.type === "speaking" ? (audioDataUrl ? "[Xem file ghi âm đính kèm]" : "") : String(sub.answers?.[q.id] || "")
+        };
+      });
 
-      const promptText = `Bạn là giáo viên chấm bài tự luận / IELTS Writing chuyên nghiệp. Hãy chấm điểm từng câu trả lời tự luận của học sinh dưới đây, đồng thời chỉ ra các lỗi sai cụ thể (ngữ pháp, từ vựng, chính tả, diễn đạt) ngay trong bài viết của học sinh và gợi ý cách sửa.
+      const promptText = `Bạn là giáo viên chấm bài tự luận / IELTS Writing & Speaking chuyên nghiệp. Hãy chấm điểm từng câu trả lời (văn bản hoặc file ghi âm nói) của học sinh dưới đây, đồng thời chỉ ra các lỗi sai cụ thể (ngữ pháp, từ vựng, phát âm/diễn đạt) và gợi ý cách sửa.
 Quy tắc:
 - Điểm mỗi câu phải nằm trong khoảng [0, maxPoints].
-- Nếu học sinh bỏ trống hoặc trả lời hoàn toàn sai/vô nghĩa, cho 0 điểm.
-- Trong mảng "corrections", trường "wrong" PHẢI là cụm từ trích chính xác nguyên văn từ studentAnswer.
+- Nếu học sinh bỏ trống hoặc không ghi âm, cho 0 điểm.
+- Với câu type="speaking", hãy nghe kỹ file ghi âm đính kèm, nhận xét về phát âm, độ trôi chảy, từ vựng, ngữ pháp bằng tiếng Việt trong "comment".
+- Với câu type="essay", trong mảng "corrections", trường "wrong" PHẢI là cụm từ trích chính xác nguyên văn từ studentAnswer.
 - Trả về ĐÚNG định dạng JSON:
 {
   "grades": {
@@ -262,6 +275,8 @@ Quy tắc:
 Dữ liệu bài làm:
 ${JSON.stringify(items)}`;
 
+      parts.unshift({ text: promptText });
+
       const models = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash"];
       for (const mdl of models) {
         try {
@@ -269,7 +284,7 @@ ${JSON.stringify(items)}`;
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: promptText }] }],
+              contents: [{ parts }],
               generationConfig: { responseMimeType: "application/json", temperature: 0.2, thinkingConfig: { thinkingBudget: 0 } }
             })
           });
@@ -299,8 +314,18 @@ ${JSON.stringify(items)}`;
   if (!usedGemini) {
     let answered = 0;
     for (const q of essayQuestions) {
-      const ans = String(sub.answers?.[q.id] || "").trim();
       const maxPts = Number(q.points || 0);
+      if (q.type === "speaking") {
+        const hasAudio = Boolean(sub.audioAnswers?.[q.id]);
+        if (!hasAudio) {
+          grades[q.id] = { score: 0, comment: "Chưa ghi âm.", corrections: [] };
+        } else {
+          answered++;
+          grades[q.id] = { score: Math.round(maxPts * 0.7 * 100) / 100, comment: "Đã ghi âm bài nói (Chấm sơ bộ cục bộ — cấu hình Gemini Key để AI nghe và chấm phát âm).", corrections: [] };
+        }
+        continue;
+      }
+      const ans = String(sub.answers?.[q.id] || "").trim();
       if (!ans) {
         grades[q.id] = { score: 0, comment: "Bỏ trống.", corrections: [] };
       } else {
@@ -314,7 +339,7 @@ ${JSON.stringify(items)}`;
         };
       }
     }
-    overallFeedback = `[Chấm tự động cục bộ] Đã làm ${answered}/${essayQuestions.length} câu tự luận.`;
+    overallFeedback = `[Chấm tự động cục bộ] Đã làm ${answered}/${essayQuestions.length} câu.`;
   }
 
   let essayTotal = 0;
