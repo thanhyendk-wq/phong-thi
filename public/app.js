@@ -418,29 +418,7 @@ function shuffleArray(arr) {
 function startExamSession(exam, classId, studentId, studentName, studentClass) {
   // Build session questions (applying shuffleQuestions / shuffleOptions if enabled)
   let sessionQuestions = exam.questions.map(q => {
-    if (q.type === "speaking") {
-      const audioData = session.audioAnswers?.[q.id] || "";
-      const promptHtml = q.richPromptHtml
-        ? `<div class="question-rich-prompt">${q.richPromptHtml}</div>`
-        : `<div class="question-text">${escapeHtml(q.text)}</div>`;
-      return groupBanner + `
-        <div class="question-card" id="qcard-${q.id}" style="border-left-color:#7c3aed;">
-          <div class="question-header">
-            <span class="question-num">${q.customLabel ? escapeHtml(q.customLabel) : `Câu ${idx + 1} (Nói / Ghi âm - ${q.points} điểm)`}</span>
-            <span class="badge" style="background:#ede9fe; color:#6d28d9;">🎙️ Nói (Ghi âm)</span>
-          </div>
-          ${promptHtml}
-          <div style="background:#f8fafc; border:1.5px dashed #a78bfa; border-radius:10px; padding:1rem; margin-top:0.6rem;">
-            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
-              <button type="button" class="btn btn-primary btn-sm" id="btnRecStart-${q.id}" onclick="startSpeakingRecord('${q.id}')">🎙️ ${audioData ? "Ghi âm lại" : "Bắt đầu ghi âm"}</button>
-              <button type="button" class="btn btn-danger btn-sm hidden" id="btnRecStop-${q.id}" onclick="stopSpeakingRecord('${q.id}')">⏹️ Dừng ghi âm</button>
-              <span id="recStatus-${q.id}" class="muted" style="font-weight:600;">${audioData ? "✅ Đã có bản ghi âm (nghe lại bên dưới)" : "Chưa ghi âm"}</span>
-            </div>
-            ${audioData ? `<audio controls src="${audioData}" style="width:100%; margin-top:0.75rem;"></audio>` : ""}
-          </div>
-        </div>
-      `;
-    } else if (q.type === "mcq") {
+    if (q.type === "mcq") {
       let mappedOpts = q.options.map((text, idx) => ({ text, origIndex: idx }));
       if (exam.shuffleOptions) {
         mappedOpts = shuffleArray(mappedOpts);
