@@ -418,7 +418,29 @@ function shuffleArray(arr) {
 function startExamSession(exam, classId, studentId, studentName, studentClass) {
   // Build session questions (applying shuffleQuestions / shuffleOptions if enabled)
   let sessionQuestions = exam.questions.map(q => {
-    if (q.type === "mcq") {
+    if (q.type === "speaking") {
+      const audioData = session.audioAnswers?.[q.id] || "";
+      const promptHtml = q.richPromptHtml
+        ? `<div class="question-rich-prompt">${q.richPromptHtml}</div>`
+        : `<div class="question-text">${escapeHtml(q.text)}</div>`;
+      return groupBanner + `
+        <div class="question-card" id="qcard-${q.id}" style="border-left-color:#7c3aed;">
+          <div class="question-header">
+            <span class="question-num">${q.customLabel ? escapeHtml(q.customLabel) : `Câu ${idx + 1} (Nói / Ghi âm - ${q.points} điểm)`}</span>
+            <span class="badge" style="background:#ede9fe; color:#6d28d9;">🎙️ Nói (Ghi âm)</span>
+          </div>
+          ${promptHtml}
+          <div style="background:#f8fafc; border:1.5px dashed #a78bfa; border-radius:10px; padding:1rem; margin-top:0.6rem;">
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnRecStart-${q.id}" onclick="startSpeakingRecord('${q.id}')">🎙️ ${audioData ? "Ghi âm lại" : "Bắt đầu ghi âm"}</button>
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btnRecStop-${q.id}" onclick="stopSpeakingRecord('${q.id}')">⏹️ Dừng ghi âm</button>
+              <span id="recStatus-${q.id}" class="muted" style="font-weight:600;">${audioData ? "✅ Đã có bản ghi âm (nghe lại bên dưới)" : "Chưa ghi âm"}</span>
+            </div>
+            ${audioData ? `<audio controls src="${audioData}" style="width:100%; margin-top:0.75rem;"></audio>` : ""}
+          </div>
+        </div>
+      `;
+    } else if (q.type === "mcq") {
       let mappedOpts = q.options.map((text, idx) => ({ text, origIndex: idx }));
       if (exam.shuffleOptions) {
         mappedOpts = shuffleArray(mappedOpts);
@@ -449,6 +471,7 @@ function startExamSession(exam, classId, studentId, studentName, studentClass) {
     studentClass,
     answers: {},      // { [qId]: index (mcq) | string (essay) }
     essayImages: {},  // { [qId]: base64 }
+    audioAnswers: {}, // { [qId]: base64 audio dataURL }
     startedAt: new Date().toISOString(),
     initialDurationMinutes: Number(exam.durationMinutes || 15),
     appliedExtraMinutes: Number(exam.extraMinutes || 0),
@@ -575,7 +598,29 @@ function renderExamQuestions() {
       return groupBanner + `<div class="form-sheet-card">${renderedHtml}</div>`;
     }
 
-    if (q.type === "mcq") {
+    if (q.type === "speaking") {
+      const audioData = session.audioAnswers?.[q.id] || "";
+      const promptHtml = q.richPromptHtml
+        ? `<div class="question-rich-prompt">${q.richPromptHtml}</div>`
+        : `<div class="question-text">${escapeHtml(q.text)}</div>`;
+      return groupBanner + `
+        <div class="question-card" id="qcard-${q.id}" style="border-left-color:#7c3aed;">
+          <div class="question-header">
+            <span class="question-num">${q.customLabel ? escapeHtml(q.customLabel) : `Câu ${idx + 1} (Nói / Ghi âm - ${q.points} điểm)`}</span>
+            <span class="badge" style="background:#ede9fe; color:#6d28d9;">🎙️ Nói (Ghi âm)</span>
+          </div>
+          ${promptHtml}
+          <div style="background:#f8fafc; border:1.5px dashed #a78bfa; border-radius:10px; padding:1rem; margin-top:0.6rem;">
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnRecStart-${q.id}" onclick="startSpeakingRecord('${q.id}')">🎙️ ${audioData ? "Ghi âm lại" : "Bắt đầu ghi âm"}</button>
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btnRecStop-${q.id}" onclick="stopSpeakingRecord('${q.id}')">⏹️ Dừng ghi âm</button>
+              <span id="recStatus-${q.id}" class="muted" style="font-weight:600;">${audioData ? "✅ Đã có bản ghi âm (nghe lại bên dưới)" : "Chưa ghi âm"}</span>
+            </div>
+            ${audioData ? `<audio controls src="${audioData}" style="width:100%; margin-top:0.75rem;"></audio>` : ""}
+          </div>
+        </div>
+      `;
+    } else if (q.type === "mcq") {
       const selected = session.answers[q.id];
       return groupBanner + `
         <div class="question-card" id="qcard-${q.id}">
@@ -634,6 +679,85 @@ function selectMcqOption(qId, origOptIdx) {
   saveDraft();
 }
 
+let activeRecorder = null;
+let activeRecStream = null;
+let activeRecTimer = null;
+let activeRecChunks = [];
+
+async function startSpeakingRecord(qId) {
+  if (!session || session.submitted) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert("Trình duyệt không hỗ trợ ghi âm micro! Hãy dùng Chrome/Safari bản mới.");
+    return;
+  }
+  if (activeRecorder && activeRecorder.state === "recording") {
+    alert("Vui lòng bấm Dừng ghi âm câu đang thu trước!");
+    return;
+  }
+
+  // Pause anti-cheat briefly while browser asks for Microphone permission
+  const prevArmed = session.antiCheatArmed;
+  session.antiCheatArmed = false;
+  try {
+    activeRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    setTimeout(() => { if (session && !session.submitted) session.antiCheatArmed = prevArmed; }, 500);
+    alert("Không thể truy cập Micro! Vui lòng cho phép quyền Micro trên trình duyệt.");
+    return;
+  }
+  setTimeout(() => { if (session && !session.submitted) session.antiCheatArmed = prevArmed; }, 600);
+
+  activeRecChunks = [];
+  const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+    ? "audio/webm;codecs=opus"
+    : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
+  activeRecorder = mimeType
+    ? new MediaRecorder(activeRecStream, { mimeType, audioBitsPerSecond: 32000 })
+    : new MediaRecorder(activeRecStream);
+
+  activeRecorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) activeRecChunks.push(e.data);
+  };
+
+  activeRecorder.onstop = () => {
+    clearInterval(activeRecTimer);
+    if (activeRecStream) {
+      activeRecStream.getTracks().forEach(t => t.stop());
+      activeRecStream = null;
+    }
+    const blob = new Blob(activeRecChunks, { type: activeRecorder.mimeType || "audio/webm" });
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!session) return;
+      session.audioAnswers[qId] = reader.result;
+      renderExamQuestions();
+      renderQuestionPalette();
+      saveDraft();
+    };
+    reader.readAsDataURL(blob);
+  };
+
+  activeRecorder.start();
+  document.getElementById(`btnRecStart-${qId}`)?.classList.add("hidden");
+  document.getElementById(`btnRecStop-${qId}`)?.classList.remove("hidden");
+
+  let sec = 0;
+  const statusEl = document.getElementById(`recStatus-${qId}`);
+  if (statusEl) statusEl.innerHTML = `<span style="color:#dc2626;">🔴 Đang ghi âm... 00:00</span>`;
+  activeRecTimer = setInterval(() => {
+    sec++;
+    const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+    const ss = String(sec % 60).padStart(2, "0");
+    if (statusEl) statusEl.innerHTML = `<span style="color:#dc2626;">🔴 Đang ghi âm... ${mm}:${ss}</span>`;
+  }, 1000);
+}
+
+function stopSpeakingRecord(qId) {
+  if (activeRecorder && activeRecorder.state === "recording") {
+    activeRecorder.stop();
+  }
+}
+
 function updateEssayAnswer(qId, text) {
   if (!session || session.submitted) return;
   session.answers[qId] = text;
@@ -676,9 +800,10 @@ function renderQuestionPalette() {
   palette.innerHTML = session.questions.map((q, idx) => {
     const ans = session.answers[q.id];
     const hasImg = Boolean(session.essayImages[q.id]);
+    const hasAudio = Boolean(session.audioAnswers?.[q.id]);
     const isDone = q.type === "mcq"
       ? ans !== undefined && ans !== null
-      : (typeof ans === "string" && ans.trim().length > 0) || hasImg;
+      : (q.type === "speaking" ? hasAudio : ((typeof ans === "string" && ans.trim().length > 0) || hasImg));
     if (isDone) doneCount++;
     return `<button type="button" class="palette-btn ${isDone ? "answered" : ""}" onclick="scrollToQuestion('${q.id}')">${idx + 1}</button>`;
   }).join("");
@@ -900,7 +1025,29 @@ function buildSubmissionPayload(isAutoCollected, reason) {
 
   session.exam.questions.forEach(q => {
     const pts = Number(q.points || 0);
-    if (q.type === "mcq") {
+    if (q.type === "speaking") {
+      const audioData = session.audioAnswers?.[q.id] || "";
+      const promptHtml = q.richPromptHtml
+        ? `<div class="question-rich-prompt">${q.richPromptHtml}</div>`
+        : `<div class="question-text">${escapeHtml(q.text)}</div>`;
+      return groupBanner + `
+        <div class="question-card" id="qcard-${q.id}" style="border-left-color:#7c3aed;">
+          <div class="question-header">
+            <span class="question-num">${q.customLabel ? escapeHtml(q.customLabel) : `Câu ${idx + 1} (Nói / Ghi âm - ${q.points} điểm)`}</span>
+            <span class="badge" style="background:#ede9fe; color:#6d28d9;">🎙️ Nói (Ghi âm)</span>
+          </div>
+          ${promptHtml}
+          <div style="background:#f8fafc; border:1.5px dashed #a78bfa; border-radius:10px; padding:1rem; margin-top:0.6rem;">
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnRecStart-${q.id}" onclick="startSpeakingRecord('${q.id}')">🎙️ ${audioData ? "Ghi âm lại" : "Bắt đầu ghi âm"}</button>
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btnRecStop-${q.id}" onclick="stopSpeakingRecord('${q.id}')">⏹️ Dừng ghi âm</button>
+              <span id="recStatus-${q.id}" class="muted" style="font-weight:600;">${audioData ? "✅ Đã có bản ghi âm (nghe lại bên dưới)" : "Chưa ghi âm"}</span>
+            </div>
+            ${audioData ? `<audio controls src="${audioData}" style="width:100%; margin-top:0.75rem;"></audio>` : ""}
+          </div>
+        </div>
+      `;
+    } else if (q.type === "mcq") {
       mcqMax += pts;
       if (session.answers[q.id] === q.correctIndex) {
         mcqScore += pts;
@@ -921,6 +1068,7 @@ function buildSubmissionPayload(isAutoCollected, reason) {
     allowRetake: false,
     answers: session.answers,
     essayImages: session.essayImages,
+    audioAnswers: session.audioAnswers,
     mcqScore,
     mcqMax,
     essayScore: essayMax === 0 ? 0 : null, // null = chờ giáo viên chấm
@@ -1098,7 +1246,29 @@ function renderResultView(sub, sentOk = true) {
       <h3 style="margin-bottom:0.8rem;">📄 Xem lại bài làm của em</h3>
       ${exam.questions.map((q, idx) => {
         const ans = sub.answers?.[q.id];
-        if (q.type === "mcq") {
+        if (q.type === "speaking") {
+      const audioData = session.audioAnswers?.[q.id] || "";
+      const promptHtml = q.richPromptHtml
+        ? `<div class="question-rich-prompt">${q.richPromptHtml}</div>`
+        : `<div class="question-text">${escapeHtml(q.text)}</div>`;
+      return groupBanner + `
+        <div class="question-card" id="qcard-${q.id}" style="border-left-color:#7c3aed;">
+          <div class="question-header">
+            <span class="question-num">${q.customLabel ? escapeHtml(q.customLabel) : `Câu ${idx + 1} (Nói / Ghi âm - ${q.points} điểm)`}</span>
+            <span class="badge" style="background:#ede9fe; color:#6d28d9;">🎙️ Nói (Ghi âm)</span>
+          </div>
+          ${promptHtml}
+          <div style="background:#f8fafc; border:1.5px dashed #a78bfa; border-radius:10px; padding:1rem; margin-top:0.6rem;">
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnRecStart-${q.id}" onclick="startSpeakingRecord('${q.id}')">🎙️ ${audioData ? "Ghi âm lại" : "Bắt đầu ghi âm"}</button>
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btnRecStop-${q.id}" onclick="stopSpeakingRecord('${q.id}')">⏹️ Dừng ghi âm</button>
+              <span id="recStatus-${q.id}" class="muted" style="font-weight:600;">${audioData ? "✅ Đã có bản ghi âm (nghe lại bên dưới)" : "Chưa ghi âm"}</span>
+            </div>
+            ${audioData ? `<audio controls src="${audioData}" style="width:100%; margin-top:0.75rem;"></audio>` : ""}
+          </div>
+        </div>
+      `;
+    } else if (q.type === "mcq") {
           const isRight = ans === q.correctIndex;
           return `
             <div class="editor-q-card">
@@ -1107,6 +1277,16 @@ function renderResultView(sub, sentOk = true) {
                 Em chọn: <strong>${ans !== undefined ? `${letters[ans]}. ${escapeHtml(q.options[ans])}` : "Chưa trả lời"}</strong>
                 ${allowViewScore ? ` — <span class="badge ${isRight ? "badge-green" : "badge-red"}">${isRight ? "Đúng" : `Sai (Đáp án đúng: ${letters[q.correctIndex]}. ${escapeHtml(q.options[q.correctIndex])})`}</span>` : ""}
               </div>
+            </div>
+          `;
+        } else if (q.type === "speaking") {
+          const audioUrl = sub.audioAnswers?.[q.id] || "";
+          const aiComment = sub.aiComments?.[q.id] || "";
+          return `
+            <div class="editor-q-card">
+              <div><strong>Câu ${idx + 1} (🎙️ Nói / Ghi âm):</strong> ${escapeHtml(q.text)}</div>
+              ${audioUrl ? `<audio controls src="${audioUrl}" style="width:100%; margin-top:0.5rem;"></audio>` : `<div class="muted" style="margin-top:0.4rem;"><em>Chưa ghi âm</em></div>`}
+              ${aiComment ? `<div class="muted" style="color:#0369a1; margin-top:0.45rem;">🤖 <strong>Nhận xét & Gợi ý:</strong> ${escapeHtml(aiComment)}</div>` : ""}
             </div>
           `;
         } else {
@@ -1815,6 +1995,8 @@ function addQuestionToEditor(type) {
   const id = "q-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5);
   if (type === "mcq") {
     editorQuestions.push({ id, type: "mcq", points: 1, text: "", options: ["", "", "", ""], correctIndex: 0 });
+  } else if (type === "speaking") {
+    editorQuestions.push({ id, type: "speaking", points: 5, text: "", rubric: "Phát âm, độ trôi chảy, từ vựng và ngữ pháp." });
   } else {
     editorQuestions.push({ id, type: "essay", points: 2, text: "", rubric: "" });
   }
@@ -1833,7 +2015,7 @@ function renderEditorQuestions() {
   list.innerHTML = editorQuestions.map((q, idx) => `
     <div class="editor-q-card">
       <div class="editor-q-head">
-        <strong>Câu ${idx + 1} — ${q.type === "mcq" ? "Trắc nghiệm" : "Tự luận"}</strong>
+        <strong>Câu ${idx + 1} — ${q.type === "mcq" ? "Trắc nghiệm" : (q.type === "speaking" ? "🎙️ Nói (Ghi âm)" : "Tự luận")}</strong>
         <div style="display:flex; gap:0.5rem; align-items:center;">
           <label style="font-size:0.85rem;">Điểm:
             <input type="number" step="0.05" min="0.05" value="${q.points}" style="width:75px; padding:0.25rem;"
@@ -2041,7 +2223,29 @@ function openGradeModal(subId) {
   const questions = exam ? exam.questions : [];
   questions.forEach((q, idx) => {
     const ans = sub.answers?.[q.id];
-    if (q.type === "mcq") {
+    if (q.type === "speaking") {
+      const audioData = session.audioAnswers?.[q.id] || "";
+      const promptHtml = q.richPromptHtml
+        ? `<div class="question-rich-prompt">${q.richPromptHtml}</div>`
+        : `<div class="question-text">${escapeHtml(q.text)}</div>`;
+      return groupBanner + `
+        <div class="question-card" id="qcard-${q.id}" style="border-left-color:#7c3aed;">
+          <div class="question-header">
+            <span class="question-num">${q.customLabel ? escapeHtml(q.customLabel) : `Câu ${idx + 1} (Nói / Ghi âm - ${q.points} điểm)`}</span>
+            <span class="badge" style="background:#ede9fe; color:#6d28d9;">🎙️ Nói (Ghi âm)</span>
+          </div>
+          ${promptHtml}
+          <div style="background:#f8fafc; border:1.5px dashed #a78bfa; border-radius:10px; padding:1rem; margin-top:0.6rem;">
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnRecStart-${q.id}" onclick="startSpeakingRecord('${q.id}')">🎙️ ${audioData ? "Ghi âm lại" : "Bắt đầu ghi âm"}</button>
+              <button type="button" class="btn btn-danger btn-sm hidden" id="btnRecStop-${q.id}" onclick="stopSpeakingRecord('${q.id}')">⏹️ Dừng ghi âm</button>
+              <span id="recStatus-${q.id}" class="muted" style="font-weight:600;">${audioData ? "✅ Đã có bản ghi âm (nghe lại bên dưới)" : "Chưa ghi âm"}</span>
+            </div>
+            ${audioData ? `<audio controls src="${audioData}" style="width:100%; margin-top:0.75rem;"></audio>` : ""}
+          </div>
+        </div>
+      `;
+    } else if (q.type === "mcq") {
       const isRight = ans === q.correctIndex;
       html += `
         <div class="editor-q-card">
@@ -2050,6 +2254,26 @@ function openGradeModal(subId) {
             Học sinh chọn: <strong>${ans !== undefined ? letters[ans] : "Không chọn"}</strong> |
             Đáp án đúng: <strong>${letters[q.correctIndex]}</strong> —
             <span class="badge ${isRight ? "badge-green" : "badge-red"}">${isRight ? "Đúng" : "Sai"}</span>
+          </div>
+        </div>
+      `;
+    } else if (q.type === "speaking") {
+      const currentGrade = sub.essayGrades?.[q.id] ?? 0;
+      const aiComment = sub.aiComments?.[q.id] || "";
+      const audioUrl = sub.audioAnswers?.[q.id] || "";
+      html += `
+        <div class="editor-q-card" style="border-left:4px solid #7c3aed;">
+          <div><strong>Câu ${idx + 1} (🎙️ Nói / Ghi âm - Tối đa ${q.points}đ):</strong> ${escapeHtml(q.text)}</div>
+          ${q.rubric ? `<div class="muted" style="margin:0.3rem 0;">Barem: ${escapeHtml(q.rubric)}</div>` : ""}
+          <div style="margin:0.5rem 0;">
+            ${audioUrl ? `<audio controls src="${audioUrl}" style="width:100%;"></audio>` : `<em class='muted'>Học sinh chưa ghi âm</em>`}
+          </div>
+          ${aiComment ? `<div class="muted" style="color:#0369a1; margin:0.45rem 0;">🤖 <strong>Nhận xét & Gợi ý:</strong> ${escapeHtml(aiComment)}</div>` : ""}
+          <div style="margin-top:0.5rem;">
+            <label><strong>Chấm điểm câu này (0 - ${q.points}):</strong>
+              <input type="number" class="essay-grade-input" data-qid="${q.id}" min="0" max="${q.points}" step="0.05" value="${currentGrade}"
+                style="width:90px; padding:0.35rem; border:1px solid var(--border); border-radius:6px;" />
+            </label>
           </div>
         </div>
       `;
