@@ -48,6 +48,132 @@ function readJson(filePath, fallback = []) {
 
 function writeJson(filePath, data) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
+  const filename = path.basename(filePath);
+  if (SYNCED_FILES.includes(filename)) {
+    scheduleGitHubPush(filename);
+  }
+}
+
+// -------------------- GITHUB PERSISTENT STORAGE (branch: data) --------------------
+const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || "").trim();
+const GITHUB_REPO = (process.env.GITHUB_REPO || "thanhyendk-wq/phong-thi").trim();
+const GITHUB_DATA_BRANCH = (process.env.GITHUB_DATA_BRANCH || "data").trim();
+const SYNCED_FILES = ["exams.json", "submissions.json", "classes.json", "settings.json"];
+const ghShas = {};
+const ghDebounceTimers = {};
+const ghPushQueues = {};
+
+function ghHeaders() {
+  return {
+    Authorization: `Bearer ${GITHUB_TOKEN}`,
+    Accept: "application/vnd.github+json",
+    "User-Agent": "PhongThiThongMinh-Sync",
+    "Content-Type": "application/json"
+  };
+}
+
+async function ensureDataBranchExists() {
+  if (!GITHUB_TOKEN) return false;
+  try {
+    const refRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/git/ref/heads/${GITHUB_DATA_BRANCH}`, { headers: ghHeaders() });
+    if (refRes.ok) return true;
+    const mainRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/git/ref/heads/main`, { headers: ghHeaders() });
+    if (!mainRes.ok) return false;
+    const mainData = await mainRes.json();
+    const createRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/git/refs`, {
+      method: "POST",
+      headers: ghHeaders(),
+      body: JSON.stringify({ ref: `refs/heads/${GITHUB_DATA_BRANCH}`, sha: mainData.object.sha })
+    });
+    return createRes.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function syncFromGitHub() {
+  if (!GITHUB_TOKEN) return;
+  const ok = await ensureDataBranchExists();
+  if (!ok) {
+    console.warn("GitHub sync skipped: could not access repo/branch");
+    return;
+  }
+  for (const filename of SYNCED_FILES) {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/contents/${filename}?ref=${GITHUB_DATA_BRANCH}`, { headers: ghHeaders() });
+      if (!res.ok) continue;
+      const meta = await res.json();
+      ghShas[filename] = meta.sha;
+      let contentStr = "";
+      if (meta.content) {
+        contentStr = Buffer.from(meta.content.replace(/\n/g, ""), "base64").toString("utf8");
+      } else if (meta.sha) {
+        const blobRes = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/git/blobs/${meta.sha}`, { headers: ghHeaders() });
+        if (blobRes.ok) {
+          const blob = await blobRes.json();
+          contentStr = Buffer.from((blob.content || "").replace(/\n/g, ""), "base64").toString("utf8");
+        }
+      }
+      if (contentStr.trim()) {
+        fs.writeFileSync(path.join(DATA_DIR, filename), contentStr, "utf8");
+        console.log(`Synced ${filename} from GitHub (${GITHUB_DATA_BRANCH})`);
+      }
+    } catch (e) {
+      console.warn(`GitHub pull error (${filename}):`, e.message);
+    }
+  }
+}
+
+async function pushFileToGitHub(filename) {
+  if (!GITHUB_TOKEN) return;
+  const filePath = path.join(DATA_DIR, filename);
+  if (!fs.existsSync(filePath)) return;
+  const contentB64 = fs.readFileSync(filePath).toString("base64");
+  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/${filename}`;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!ghShas[filename]) {
+      try {
+        const getRes = await fetch(`${url}?ref=${GITHUB_DATA_BRANCH}`, { headers: ghHeaders() });
+        if (getRes.ok) {
+          const meta = await getRes.json();
+          ghShas[filename] = meta.sha;
+        }
+      } catch {}
+    }
+    const body = {
+      message: `Auto-sync ${filename}`,
+      content: contentB64,
+      branch: GITHUB_DATA_BRANCH
+    };
+    if (ghShas[filename]) body.sha = ghShas[filename];
+    const putRes = await fetch(url, {
+      method: "PUT",
+      headers: ghHeaders(),
+      body: JSON.stringify(body)
+    });
+    if (putRes.ok) {
+      const data = await putRes.json();
+      ghShas[filename] = data.content?.sha;
+      return;
+    }
+    if (putRes.status === 409 || putRes.status === 422) {
+      ghShas[filename] = null;
+      continue;
+    }
+    const errText = await putRes.text();
+    console.warn(`GitHub push failed (${filename}):`, putRes.status, errText.slice(0, 200));
+    return;
+  }
+}
+
+function scheduleGitHubPush(filename) {
+  if (!GITHUB_TOKEN) return;
+  clearTimeout(ghDebounceTimers[filename]);
+  ghDebounceTimers[filename] = setTimeout(() => {
+    const prev = ghPushQueues[filename] || Promise.resolve();
+    ghPushQueues[filename] = prev.then(() => pushFileToGitHub(filename)).catch(() => {});
+  }, 1500);
 }
 
 function readBody(req) {
@@ -513,6 +639,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Phong Thi Thong Minh running on port ${PORT}`);
+syncFromGitHub().finally(() => {
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Phong Thi Thong Minh running on port ${PORT} (GitHub sync: ${GITHUB_TOKEN ? "ON" : "OFF"})`);
+  });
 });
