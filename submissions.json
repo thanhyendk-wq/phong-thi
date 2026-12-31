@@ -40504,5 +40504,31 @@
     },
     "aiGraded": true,
     "aiEngine": "local"
+  },
+  {
+    "id": "sub-1798701993675-8s6g",
+    "examId": "exam-speaking-pt1",
+    "examTitle": "Speaking Practice Test 1 (Part 1, 2 & 3)",
+    "classId": "class-1798469678764",
+    "studentId": "st-1798469678764-0",
+    "studentName": "Phạm Thị Thanh Yến",
+    "studentClass": "Yến",
+    "allowRetake": false,
+    "answers": {},
+    "essayImages": {},
+    "audioAnswers": {},
+    "mcqScore": 0,
+    "mcqMax": 0,
+    "essayScore": null,
+    "essayMax": 10,
+    "essayGrades": {},
+    "teacherFeedback": "",
+    "totalScore": 0,
+    "maxScore": 10,
+    "autoCollected": true,
+    "submitReason": "Thoát trình duyệt / Đóng tab",
+    "violations": 1,
+    "startedAt": "2026-12-31T07:26:33.675Z",
+    "submittedAt": "2026-12-31T07:27:17.518Z"
   }
 ]
