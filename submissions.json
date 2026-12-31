@@ -40405,7 +40405,7 @@
     "studentId": "st-1798469678764-0",
     "studentName": "Phạm Thị Thanh Yến",
     "studentClass": "Yến",
-    "allowRetake": false,
+    "allowRetake": true,
     "answers": {},
     "essayImages": {},
     "audioAnswers": {},
