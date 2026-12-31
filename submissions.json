@@ -40184,40 +40184,6 @@
     "aiEngine": "local"
   },
   {
-    "id": "sub-1798554603355-wfro",
-    "examId": "exam-writing-pt1",
-    "examTitle": "Writing Practice Test 1 (Task 1 & Task 2)",
-    "classId": "class-1798469678764",
-    "studentId": "st-1798469678764-0",
-    "studentName": "Phạm Thị Thanh Yến",
-    "studentClass": "Lớp Yến",
-    "allowRetake": true,
-    "answers": {},
-    "essayImages": {},
-    "mcqScore": 0,
-    "mcqMax": 0,
-    "essayMax": 10,
-    "maxScore": 10,
-    "autoCollected": true,
-    "submitReason": "Thu bài tự động: Rời khỏi cửa sổ trình duyệt",
-    "violations": 3,
-    "startedAt": "2026-12-29T14:30:03.355Z",
-    "submittedAt": "2026-12-29T14:30:39.416Z",
-    "essayGrades": {
-      "wq-1": 0,
-      "wq-2": 0
-    },
-    "aiComments": {
-      "wq-1": "Bỏ trống.",
-      "wq-2": "Bỏ trống."
-    },
-    "essayScore": 0,
-    "totalScore": 0,
-    "teacherFeedback": "[Chấm tự động cục bộ] Đã làm 0/2 câu tự luận. (Nhập Gemini API Key để AI chấm ngữ nghĩa & ngữ pháp chính xác).",
-    "aiGraded": true,
-    "aiEngine": "local"
-  },
-  {
     "id": "sub-1798554790955-i6dt",
     "examId": "exam-writing-pt1",
     "examTitle": "Writing Practice Test 1 (Task 1 & Task 2)",
