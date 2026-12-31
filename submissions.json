@@ -40225,7 +40225,7 @@
     "studentId": "st-1798469678764-0",
     "studentName": "Phạm Thị Thanh Yến",
     "studentClass": "Lớp Yến",
-    "allowRetake": false,
+    "allowRetake": true,
     "answers": {
       "wq-1": "the table show the number of doctors in Australia over the years 1986, 1996 and 2006. It can be see that the number of doctors working in this country increased constantly and it reached 35,450 doctors in 2006\nTHe chart illustrates the percentages of doctors in Australia based on gender and birthplace over the same periods. It is obvious that although more males worked in this field than females during these landmarks, males tended to decreased slightly while females made a contrast."
     },
